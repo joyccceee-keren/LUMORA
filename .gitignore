@@ -1,0 +1,13 @@
+# Dependencies & virtual environments
+node_modules/
+frontend/dist/
+backend/.venv/
+__pycache__/
+*.pyc
+
+# Local environment & generated data
+backend/.env
+backend/uploads/
+backend/database/*.db
+backend/database/*.db-shm
+backend/database/*.db-wal

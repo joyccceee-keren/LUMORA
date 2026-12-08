@@ -1,0 +1,142 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    min-height: 100vh;
+    line-height: 1.5;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    color: var(--text-heading);
+    letter-spacing: -0.025em;
+  }
+
+  *:focus-visible {
+    outline: var(--focus-width) solid var(--focus-color);
+    outline-offset: 2px;
+  }
+
+  [data-enhanced-focus='true'] *:focus-visible {
+    outline: calc(var(--focus-width) + 1px) solid var(--focus-color);
+    outline-offset: 3px;
+  }
+
+  [data-reduced-motion='true'],
+  [data-reduced-motion='true'] * {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  background-color: var(--bg-charcoal);
+  color: var(--text-on-charcoal);
+  padding: 0.625rem 1.25rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 9999px;
+}
+
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Reading Studio live adaptive typography */
+.reading-surface {
+  font-family: var(--lumora-font-family);
+  font-size: var(--lumora-font-size);
+  line-height: var(--lumora-line-height);
+  letter-spacing: var(--lumora-letter-spacing);
+  max-width: var(--lumora-reading-max-width);
+}
+
+/* Apple-inspired frosted header & clean Bento surfaces */
+.apple-glass {
+  background-color: color-mix(in srgb, var(--bg-page) 84%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+.surface-card {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 16px;
+}
+
+.surface-subtle {
+  background-color: var(--bg-subtle);
+  border: 1px solid transparent;
+  border-radius: 16px;
+}
+
+[data-contrast='high'] .surface-subtle {
+  border-color: var(--border-default);
+}
+
+.btn-primary {
+  background-color: var(--bg-charcoal);
+  color: var(--text-on-charcoal);
+  border: 1px solid var(--bg-charcoal);
+  border-radius: 9999px;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.btn-primary:hover {
+  opacity: 0.88;
+}
+
+.btn-secondary {
+  background-color: var(--bg-subtle);
+  color: var(--text-heading);
+  border: 1px solid var(--border-default);
+  border-radius: 9999px;
+  transition: background-color 0.15s ease;
+}
+
+.btn-secondary:hover {
+  background-color: var(--bg-hover);
+}
