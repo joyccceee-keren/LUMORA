@@ -165,6 +165,59 @@ class LumoraApiTests(unittest.TestCase):
         # Restore original preferences
         self.client.put("/api/preferences", json=original)
 
+    def test_health_includes_ocr_tts_ai_and_stt(self):
+        res = self.client.get("/api/health")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        for key in ("ocr", "tts", "ai", "stt"):
+            self.assertIn(key, body)
+
+    def test_ask_lumora_grounded_and_missing_info(self):
+        pdf_bytes = make_text_pdf_bytes()
+        up = self.client.post(
+            "/api/documents/upload",
+            files={"file": ("biology_qa.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            data={"title": "Biology Q&A"},
+        )
+        self.assertEqual(up.status_code, 201)
+        doc_id = up.json()["id"]
+        try:
+            summary_res = self.client.post(
+                "/api/assistant/ask",
+                json={"documentId": doc_id, "question": "Summarize this chapter."},
+            )
+            self.assertEqual(summary_res.status_code, 200)
+            summary_body = summary_res.json()
+            self.assertTrue(summary_body["grounded"])
+            self.assertTrue(len(summary_body["answer"]) > 10)
+
+            match_res = self.client.post(
+                "/api/assistant/ask",
+                json={"documentId": doc_id, "question": "What does the document say about cells?"},
+            )
+            self.assertEqual(match_res.status_code, 200)
+            self.assertTrue(match_res.json()["grounded"])
+            self.assertIn("Cells", match_res.json()["answer"])
+
+            missing_res = self.client.post(
+                "/api/assistant/ask",
+                json={"documentId": doc_id, "question": "What is the population of Mars in 2099?"},
+            )
+            self.assertEqual(missing_res.status_code, 200)
+            self.assertFalse(missing_res.json()["grounded"])
+            self.assertIn("could not find", missing_res.json()["answer"].lower())
+        finally:
+            self.client.delete(f"/api/documents/{doc_id}")
+
+    def test_tts_status_and_unconfigured_speak(self):
+        status_res = self.client.get("/api/tts/status")
+        self.assertEqual(status_res.status_code, 200)
+        status_body = status_res.json()
+        self.assertIn("neuralTtsConfigured", status_body)
+        if not status_body["neuralTtsConfigured"]:
+            speak_res = self.client.post("/api/tts/speak", json={"text": "Hello LUMORA"})
+            self.assertEqual(speak_res.status_code, 503)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -139,4 +139,26 @@ export const api = {
     })
     return parseResponse(res)
   },
+
+  async askLumora({ documentId, question, pageNumber = null, paragraphText = null }) {
+    const res = await fetch(`${API_BASE}/assistant/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ documentId, question, pageNumber, paragraphText }),
+    })
+    return parseResponse(res)
+  },
+
+  async synthesizeAiSpeech({ text, voice = 'nova', speed = 1.0 }) {
+    const res = await fetch(`${API_BASE}/tts/speak`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice, speed }),
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data.detail || `TTS request failed with status ${res.status}`)
+    }
+    return res.blob()
+  },
 }

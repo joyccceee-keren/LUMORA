@@ -1,32 +1,52 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Headphones,
   Pause,
   Play,
+  Repeat,
   SkipBack,
   SkipForward,
+  Sparkles,
   Square,
   Upload,
   Volume2,
 } from 'lucide-react'
+import { AskLumoraPanel } from '../components/AskLumoraPanel'
+import { VoiceCommandBar } from '../components/VoiceCommandBar'
 import { useAccessibility } from '../context/AccessibilityContext'
 import { buildSpeechSegments, useSpeechSynthesis } from '../hooks/useSpeechSynthesis'
+import { useVoiceCommands } from '../hooks/useVoiceCommands'
 import { WorkspaceLayout } from '../layouts/WorkspaceLayout'
 import { api } from '../services/api'
 
 export function AudioStudioPage() {
   const { id } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const { preferences, updatePreference, announce } = useAccessibility()
 
   const [documents, setDocuments] = useState([])
   const [doc, setDoc] = useState(null)
+  const [neuralTtsAvailable, setNeuralTtsAvailable] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [lastVoiceAction, setLastVoiceAction] = useState('')
+  const [assistantRequest, setAssistantRequest] = useState(null)
   const activeSegRef = useRef(null)
+
+  useEffect(() => {
+    api
+      .health()
+      .then((res) => {
+        setNeuralTtsAvailable(Boolean(res?.tts?.neuralTtsConfigured))
+      })
+      .catch(() => {})
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -58,8 +78,6 @@ export function AudioStudioPage() {
   useEffect(() => {
     if (!id) return
     let active = true
-    setLoading(true)
-    setError('')
     api
       .getDocument(id)
       .then((data) => {
@@ -85,8 +103,13 @@ export function AudioStudioPage() {
   const speech = useSpeechSynthesis({
     segments,
     rate: preferences.speechRate || 1.0,
+    volume: preferences.speechVolume ?? 1.0,
     preferredVoice: preferences.preferredVoice || '',
+    neuralTtsAvailable,
   })
+
+  const totalPages = doc?.pageCount || 1
+  const currentPage = speech.activeSegment?.page || segments[speech.lastIndex]?.page || 1
 
   useEffect(() => {
     if (speech.activeIndex >= 0 && activeSegRef.current) {
@@ -97,53 +120,239 @@ export function AudioStudioPage() {
     }
   }, [speech.activeIndex, preferences.reducedMotion])
 
-  const handleTogglePlayPause = () => {
+  const handleTogglePlayPause = useCallback(() => {
     if (speech.status === 'playing') {
       speech.pause()
       announce('Audio playback paused.')
+      setLastVoiceAction('Paused reading')
     } else if (speech.status === 'paused') {
       speech.resume()
       announce('Audio playback resumed.')
+      setLastVoiceAction('Resumed reading')
     } else {
-      speech.play(0)
+      speech.play(speech.lastIndex || 0)
       announce('Audio playback started.')
+      setLastVoiceAction('Reading PDF aloud')
     }
-  }
+  }, [announce, speech])
 
-  const handleStop = () => {
+  const handleStop = useCallback(() => {
     speech.stop()
     announce('Audio playback stopped.')
-  }
+    setLastVoiceAction('Stopped reading')
+  }, [announce, speech])
 
-  const handleStep = (delta) => {
-    if (!segments.length) return
-    const current = speech.activeIndex >= 0 ? speech.activeIndex : 0
-    const next = Math.max(0, Math.min(segments.length - 1, current + delta))
-    speech.play(next)
-    announce(`Reading passage ${next + 1} of ${segments.length}.`)
-  }
+  const handleRepeat = useCallback(() => {
+    if (speech.repeatCurrent()) {
+      announce('Repeating current passage.')
+      setLastVoiceAction('Repeated current passage')
+    }
+  }, [announce, speech])
+
+  const handleStep = useCallback(
+    (delta) => {
+      if (!segments.length) return
+      const current = speech.activeIndex >= 0 ? speech.activeIndex : speech.lastIndex
+      const next = Math.max(0, Math.min(segments.length - 1, current + delta))
+      speech.play(next)
+      announce(`Reading passage ${next + 1} of ${segments.length}.`)
+      setLastVoiceAction(`Passage ${next + 1} of ${segments.length}`)
+    },
+    [announce, segments.length, speech],
+  )
+
+  const handleJumpPage = useCallback(
+    (targetPage) => {
+      if (!segments.length) return
+      const clamped = Math.max(1, Math.min(totalPages, targetPage))
+      if (speech.playPage(clamped)) {
+        announce(`Reading page ${clamped} of ${totalPages}.`)
+        setLastVoiceAction(`Reading Page ${clamped}`)
+      }
+    },
+    [announce, segments.length, speech, totalPages],
+  )
+
+  const handleStepRate = useCallback(
+    (delta) => {
+      const next = speech.changeRate(speech.speechRate + delta)
+      updatePreference('speechRate', next, `Reading speed set to ${next.toFixed(2)}x.`)
+      setLastVoiceAction(`Speed ${next.toFixed(2)}×`)
+    },
+    [speech, updatePreference],
+  )
+
+  const triggerExplainParagraph = useCallback(
+    (paragraphOverride = null, pageOverride = null, autoSpeak = true) => {
+      if (!doc?.id) return
+      const fallbackSeg = speech.activeSegment || segments[speech.lastIndex] || segments[0]
+      const targetText = paragraphOverride || fallbackSeg?.text || ''
+      const targetPage = pageOverride || fallbackSeg?.page || currentPage
+      speech.stop()
+      setAssistantRequest({
+        id: Date.now(),
+        question: 'Explain this paragraph in simple words.',
+        paragraphText: targetText,
+        pageNumber: targetPage,
+        autoSpeak,
+      })
+      setLastVoiceAction('Explaining paragraph in simple words')
+    },
+    [currentPage, doc?.id, segments, speech],
+  )
+
+  const handleVoiceCommand = useCallback(
+    (cmd) => {
+      if (!cmd) return
+      switch (cmd.type) {
+        case 'play':
+          speech.play(speech.activeIndex >= 0 ? speech.activeIndex : speech.lastIndex || 0)
+          announce('Started reading PDF.')
+          setLastVoiceAction('Started reading PDF')
+          break
+        case 'pause':
+          speech.pause()
+          announce('Paused reading.')
+          setLastVoiceAction('Paused reading')
+          break
+        case 'resume':
+          if (speech.status === 'paused') {
+            speech.resume()
+          } else {
+            speech.play(speech.lastIndex || 0)
+          }
+          announce('Continued reading.')
+          setLastVoiceAction('Continued reading')
+          break
+        case 'stop':
+          handleStop()
+          break
+        case 'repeat':
+          handleRepeat()
+          break
+        case 'next_page':
+          handleJumpPage(currentPage + 1)
+          break
+        case 'prev_page':
+          handleJumpPage(currentPage - 1)
+          break
+        case 'slower':
+          handleStepRate(-0.2)
+          break
+        case 'faster':
+          handleStepRate(0.2)
+          break
+        case 'explain_paragraph':
+          triggerExplainParagraph(null, null, true)
+          break
+        case 'ask':
+          if (doc?.id) {
+            speech.stop()
+            setAssistantRequest({
+              id: Date.now(),
+              question: cmd.question,
+              pageNumber: currentPage,
+              autoSpeak: true,
+            })
+            setLastVoiceAction(`Asked LUMORA: "${cmd.question}"`)
+          }
+          break
+        default:
+          break
+      }
+    },
+    [
+      announce,
+      currentPage,
+      doc?.id,
+      handleJumpPage,
+      handleRepeat,
+      handleStepRate,
+      handleStop,
+      speech,
+      triggerExplainParagraph,
+    ],
+  )
+
+  const voice = useVoiceCommands({
+    onCommand: handleVoiceCommand,
+    ttsActive: speech.status === 'playing',
+  })
+
+  useEffect(() => {
+    const onExternalAction = (event) => {
+      handleVoiceCommand(event.detail)
+    }
+    window.addEventListener('lumora:voice-action', onExternalAction)
+    return () => window.removeEventListener('lumora:voice-action', onExternalAction)
+  }, [handleVoiceCommand])
+
+  // Start speaking when explicitly requested from UploadPage or Voice Companion (?listen=1)
+  useEffect(() => {
+    if (searchParams.get('listen') === '1' && doc?.id === id && doc?.status === 'ready' && segments.length > 0) {
+      setSearchParams({}, { replace: true })
+      speech.play(0)
+      announce(`Started speaking ${doc.title}. Say Stop speaking or press Alt S to stop.`)
+      setLastVoiceAction('Started speaking')
+    }
+  }, [announce, doc?.id, doc?.status, doc?.title, id, searchParams, segments.length, setSearchParams, speech])
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (!e.altKey || !segments.length) return
+      if (!e.altKey) return
       const key = e.key.toLowerCase()
+      if (key === 'm') {
+        e.preventDefault()
+        voice.toggleListening()
+        return
+      }
+      if (!segments.length) return
       if (key === 'p') {
         e.preventDefault()
         handleTogglePlayPause()
       } else if (key === 's') {
         e.preventDefault()
         handleStop()
+      } else if (key === 'r') {
+        e.preventDefault()
+        handleRepeat()
       } else if (key === 'n') {
         e.preventDefault()
         handleStep(1)
       } else if (key === 'b') {
         e.preventDefault()
         handleStep(-1)
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        handleJumpPage(currentPage + 1)
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        handleJumpPage(currentPage - 1)
+      } else if (key === '-' || key === '_') {
+        e.preventDefault()
+        handleStepRate(-0.15)
+      } else if (key === '=' || key === '+') {
+        e.preventDefault()
+        handleStepRate(0.15)
+      } else if (key === 'e') {
+        e.preventDefault()
+        triggerExplainParagraph(null, null, true)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  })
+  }, [
+    currentPage,
+    handleJumpPage,
+    handleRepeat,
+    handleStep,
+    handleStepRate,
+    handleStop,
+    handleTogglePlayPause,
+    segments.length,
+    triggerExplainParagraph,
+    voice,
+  ])
 
   const progressPct =
     segments.length > 0 && speech.activeIndex >= 0
@@ -152,8 +361,8 @@ export function AudioStudioPage() {
 
   return (
     <WorkspaceLayout
-      title={doc ? `Audio Studio · ${doc.title}` : 'Audio Studio'}
-      subtitle="Listen to extracted document content using browser Text-to-Speech with adjustable rate, voice, and live passage tracking."
+      title={doc ? `Voice Reader · ${doc.title}` : 'AI Voice PDF Reader'}
+      subtitle="Listen to your PDF with natural voices, voice commands, page navigation, and Ask LUMORA explanations."
       actions={
         doc && doc.status === 'ready' ? (
           <Link
@@ -179,7 +388,7 @@ export function AudioStudioPage() {
               speech.stop()
               if (e.target.value) navigate(`/audio/${e.target.value}`)
             }}
-            className="flex-1 max-w-md px-3 py-1.5 text-sm rounded border"
+            className="flex-1 max-w-md px-3.5 py-1.5 text-sm rounded-full border"
             style={{
               borderColor: 'var(--border-default)',
               backgroundColor: 'var(--bg-page)',
@@ -191,37 +400,66 @@ export function AudioStudioPage() {
             </option>
             {readyDocs.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.title} ({item.wordCount.toLocaleString()} words)
+                {item.title} ({item.pageCount} pages · {item.wordCount.toLocaleString()} words)
               </option>
             ))}
           </select>
         </div>
 
-        {preferences.keyboardHints && (
-          <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-            Shortcuts: Alt+P Play/Pause · Alt+S Stop · Alt+B/N Prev/Next passage
-          </span>
+        {doc?.pageCount > 0 && (
+          <div className="flex items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => handleJumpPage(currentPage - 1)}
+              disabled={currentPage <= 1}
+              className="p-1.5 rounded-full border disabled:opacity-40"
+              style={{ borderColor: 'var(--border-default)', backgroundColor: 'var(--bg-page)' }}
+              aria-label="Read previous page"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <span className="tabular-nums font-medium" style={{ color: 'var(--text-heading)' }}>
+              Page {currentPage} of {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => handleJumpPage(currentPage + 1)}
+              disabled={currentPage >= totalPages}
+              className="p-1.5 rounded-full border disabled:opacity-40"
+              style={{ borderColor: 'var(--border-default)', backgroundColor: 'var(--bg-page)' }}
+              aria-label="Read next page"
+            >
+              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
         )}
       </div>
+
+      {/* Opt-in Voice Command Bar */}
+      {doc && doc.status === 'ready' && (
+        <div className="mb-6">
+          <VoiceCommandBar voice={voice} lastActionMessage={lastVoiceAction} />
+        </div>
+      )}
 
       {!speech.supported && (
         <div
           role="alert"
-          className="mb-6 p-4 rounded border text-sm"
+          className="mb-6 p-4 rounded-2xl border text-sm"
           style={{
             backgroundColor: 'var(--status-warn-bg)',
             borderColor: 'var(--status-warn-border)',
             color: 'var(--status-warn-text)',
           }}
         >
-          Your browser does not expose the Web SpeechSynthesis API. Try a modern desktop browser such as Chrome, Edge, Safari, or Firefox.
+          Your browser does not expose the Web SpeechSynthesis API. Try Chrome, Edge, Safari, or Firefox.
         </div>
       )}
 
       {(error || speech.error) && (
         <div
           role="alert"
-          className="mb-6 p-4 rounded border text-sm"
+          className="mb-6 p-4 rounded-2xl border text-sm"
           style={{
             backgroundColor: 'var(--status-error-bg)',
             borderColor: 'var(--status-error-border)',
@@ -234,7 +472,7 @@ export function AudioStudioPage() {
 
       {loading ? (
         <div className="surface-card p-8 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Loading audio studio…
+          Loading voice reader…
         </div>
       ) : !doc ? (
         <div className="surface-card p-10 text-center">
@@ -243,12 +481,11 @@ export function AudioStudioPage() {
             No readable document selected
           </h2>
           <p className="text-sm mt-1.5 mb-5" style={{ color: 'var(--text-secondary)' }}>
-            Upload a PDF with selectable text to listen to it here.
+            Upload a PDF with selectable or scanned OCR text to listen to it here.
           </p>
           <Link
             to="/upload"
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded no-underline"
-            style={{ backgroundColor: 'var(--accent)', color: '#ffffff' }}
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-medium no-underline btn-primary"
           >
             <Upload className="w-4 h-4" aria-hidden="true" />
             <span>Upload PDF Document</span>
@@ -280,8 +517,7 @@ export function AudioStudioPage() {
                   <button
                     type="button"
                     onClick={handleTogglePlayPause}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded"
-                    style={{ backgroundColor: 'var(--bg-charcoal)', color: 'var(--text-on-charcoal)' }}
+                    className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium btn-primary"
                   >
                     <Pause className="w-4 h-4" aria-hidden="true" />
                     <span>Pause</span>
@@ -290,7 +526,7 @@ export function AudioStudioPage() {
                   <button
                     type="button"
                     onClick={handleTogglePlayPause}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded"
+                    className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium rounded-full"
                     style={{ backgroundColor: 'var(--accent)', color: '#ffffff' }}
                   >
                     <Play className="w-4 h-4" aria-hidden="true" />
@@ -301,10 +537,10 @@ export function AudioStudioPage() {
                     type="button"
                     onClick={handleTogglePlayPause}
                     disabled={!segments.length || !speech.supported}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium disabled:opacity-50 btn-primary"
+                    className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium disabled:opacity-50 btn-primary"
                   >
                     <Play className="w-4 h-4" aria-hidden="true" />
-                    <span>Play</span>
+                    <span>Read PDF</span>
                   </button>
                 )}
 
@@ -312,12 +548,7 @@ export function AudioStudioPage() {
                   type="button"
                   onClick={handleStop}
                   disabled={speech.status === 'idle'}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded border disabled:opacity-40"
-                  style={{
-                    borderColor: 'var(--border-strong)',
-                    backgroundColor: 'var(--bg-page)',
-                    color: 'var(--text-heading)',
-                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium btn-secondary disabled:opacity-40"
                 >
                   <Square className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Stop</span>
@@ -325,12 +556,24 @@ export function AudioStudioPage() {
 
                 <button
                   type="button"
+                  onClick={handleRepeat}
+                  disabled={!segments.length}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium btn-secondary disabled:opacity-40"
+                  aria-label="Repeat current sentence or paragraph"
+                  title="Repeat current passage (Alt+R)"
+                >
+                  <Repeat className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Repeat</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => handleStep(-1)}
-                  disabled={!segments.length || speech.activeIndex <= 0}
-                  className="p-2 rounded border disabled:opacity-40"
+                  disabled={!segments.length}
+                  className="p-2 rounded-full border disabled:opacity-40"
                   style={{ borderColor: 'var(--border-default)', backgroundColor: 'var(--bg-page)' }}
                   aria-label="Previous passage"
-                  title="Previous passage"
+                  title="Previous passage (Alt+B)"
                 >
                   <SkipBack className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -338,11 +581,11 @@ export function AudioStudioPage() {
                 <button
                   type="button"
                   onClick={() => handleStep(1)}
-                  disabled={!segments.length || speech.activeIndex >= segments.length - 1}
-                  className="p-2 rounded border disabled:opacity-40"
+                  disabled={!segments.length}
+                  className="p-2 rounded-full border disabled:opacity-40"
                   style={{ borderColor: 'var(--border-default)', backgroundColor: 'var(--bg-page)' }}
                   aria-label="Next passage"
-                  title="Next passage"
+                  title="Next passage (Alt+N)"
                 >
                   <SkipForward className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -350,14 +593,14 @@ export function AudioStudioPage() {
 
               <div className="text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                 {speech.activeIndex >= 0
-                  ? `Passage ${speech.activeIndex + 1} of ${segments.length} (${progressPct}%)`
+                  ? `Page ${currentPage} · Passage ${speech.activeIndex + 1} of ${segments.length} (${progressPct}%)`
                   : `${segments.length} passages ready`}
               </div>
             </div>
 
             {/* Progress bar */}
             <div
-              className="w-full h-1.5 rounded overflow-hidden"
+              className="w-full h-1.5 rounded-full overflow-hidden"
               style={{ backgroundColor: 'var(--bg-subtle)' }}
               role="progressbar"
               aria-valuenow={progressPct}
@@ -371,8 +614,8 @@ export function AudioStudioPage() {
               />
             </div>
 
-            {/* Speed and Voice */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2 border-t" style={{ borderColor: 'var(--border-default)' }}>
+            {/* Speed, Volume, Voice & Auto-continue */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-3 border-t" style={{ borderColor: 'var(--border-default)' }}>
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label htmlFor="speech-rate-range" className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
@@ -396,7 +639,7 @@ export function AudioStudioPage() {
                   }}
                   className="w-full"
                 />
-                <div className="flex gap-1.5 mt-2">
+                <div className="flex flex-wrap gap-1.5 mt-2">
                   {[0.75, 1.0, 1.25, 1.5, 1.75].map((preset) => (
                     <button
                       key={preset}
@@ -405,7 +648,7 @@ export function AudioStudioPage() {
                         speech.changeRate(preset)
                         updatePreference('speechRate', preset, `Reading speed set to ${preset}x.`)
                       }}
-                      className="px-2 py-1 text-xs rounded border tabular-nums"
+                      className="px-2.5 py-0.5 text-xs rounded-full border tabular-nums"
                       style={{
                         borderColor: Math.abs(speech.speechRate - preset) < 0.03 ? 'var(--accent)' : 'var(--border-default)',
                         backgroundColor: Math.abs(speech.speechRate - preset) < 0.03 ? 'var(--accent-subtle)' : 'var(--bg-page)',
@@ -419,6 +662,40 @@ export function AudioStudioPage() {
               </div>
 
               <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="speech-volume-range" className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                    Volume
+                  </label>
+                  <span className="text-xs font-medium tabular-nums" style={{ color: 'var(--text-heading)' }}>
+                    {Math.round(speech.speechVolume * 100)}%
+                  </span>
+                </div>
+                <input
+                  id="speech-volume-range"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={speech.speechVolume}
+                  onChange={(e) => {
+                    const next = Number(e.target.value)
+                    speech.changeVolume(next)
+                    updatePreference('speechVolume', next)
+                  }}
+                  className="w-full"
+                />
+                <label className="mt-3 flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-primary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={speech.autoContinue}
+                    onChange={(e) => speech.setAutoContinue(e.target.checked)}
+                    className="w-4 h-4 accent-[#2DA44E]"
+                  />
+                  <span>Auto-continue to next paragraph</span>
+                </label>
+              </div>
+
+              <div>
                 <label htmlFor="speech-voice-select" className="block text-xs font-semibold uppercase tracking-wider mb-1.5" style={{ color: 'var(--text-secondary)' }}>
                   Voice Selection
                 </label>
@@ -429,7 +706,7 @@ export function AudioStudioPage() {
                     speech.changeVoice(e.target.value)
                     updatePreference('preferredVoice', e.target.value)
                   }}
-                  className="w-full px-3 py-2 text-sm rounded border"
+                  className="w-full px-3 py-2 text-sm rounded-full border"
                   style={{
                     borderColor: 'var(--border-default)',
                     backgroundColor: 'var(--bg-page)',
@@ -446,58 +723,98 @@ export function AudioStudioPage() {
                     ))
                   )}
                 </select>
-                <p className="text-xs mt-1.5" style={{ color: 'var(--text-secondary)' }}>
-                  Available voices depend on your browser and operating system speech engines.
-                </p>
+                {neuralTtsAvailable && (
+                  <label className="mt-2 flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-primary)' }}>
+                    <input
+                      type="checkbox"
+                      checked={speech.useNeuralVoice}
+                      onChange={(e) => speech.setUseNeuralVoice(e.target.checked)}
+                      className="w-4 h-4 accent-[#2DA44E]"
+                    />
+                    <span>Use Cloud AI Neural Voice</span>
+                  </label>
+                )}
               </div>
             </div>
           </section>
 
           {/* Highlighted Passage Stream */}
           <section aria-label="Document passages with live highlighting" className="surface-card overflow-hidden">
-            <div className="px-5 py-3.5 border-b flex items-center justify-between" style={{ borderColor: 'var(--border-default)', backgroundColor: 'var(--bg-subtle)' }}>
+            <div className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-2" style={{ borderColor: 'var(--border-default)', backgroundColor: 'var(--bg-subtle)' }}>
               <h2 className="text-sm font-semibold flex items-center gap-2" style={{ color: 'var(--text-heading)' }}>
                 <Volume2 className="w-4 h-4" aria-hidden="true" />
-                <span>Passages (click any passage to listen from there)</span>
+                <span>Document Passages (select any passage to listen or explain)</span>
               </h2>
+              <button
+                type="button"
+                onClick={() => triggerExplainParagraph(null, null, true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium btn-secondary"
+              >
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Explain active passage</span>
+              </button>
             </div>
 
-            <div className="divide-y max-h-[60vh] overflow-y-auto" style={{ borderColor: 'var(--border-default)' }}>
+            <div className="divide-y max-h-[52vh] overflow-y-auto" style={{ borderColor: 'var(--border-default)' }}>
               {segments.map((seg) => {
                 const isActive = seg.index === speech.activeIndex
                 return (
-                  <button
+                  <div
                     key={seg.index}
                     ref={isActive ? activeSegRef : null}
-                    type="button"
-                    onClick={() => speech.play(seg.index)}
-                    aria-current={isActive ? 'true' : undefined}
-                    className="w-full text-left px-5 py-4 transition-colors flex items-start gap-4 border-l-4"
+                    className="px-5 py-4 transition-colors flex items-start justify-between gap-4 border-l-4"
                     style={{
                       backgroundColor: isActive ? 'var(--accent-subtle)' : 'var(--bg-elevated)',
                       borderLeftColor: isActive ? 'var(--accent)' : 'transparent',
                     }}
                   >
-                    <span
-                      className="text-xs font-mono shrink-0 mt-1 tabular-nums"
-                      style={{ color: isActive ? 'var(--accent-text)' : 'var(--text-secondary)' }}
+                    <button
+                      type="button"
+                      onClick={() => speech.play(seg.index)}
+                      aria-current={isActive ? 'true' : undefined}
+                      className="flex-1 text-left flex items-start gap-4 bg-transparent border-0 p-0 cursor-pointer"
                     >
-                      p.{seg.page} · #{seg.index + 1}
-                    </span>
-                    <span
-                      className="reading-surface text-base leading-relaxed"
-                      style={{
-                        color: 'var(--text-primary)',
-                        fontWeight: seg.type === 'heading' ? 600 : 400,
-                      }}
+                      <span
+                        className="text-xs font-mono shrink-0 mt-1 tabular-nums"
+                        style={{ color: isActive ? 'var(--accent-text)' : 'var(--text-secondary)' }}
+                      >
+                        p.{seg.page} · #{seg.index + 1}
+                      </span>
+                      <span
+                        className="reading-surface text-base leading-relaxed"
+                        style={{
+                          color: 'var(--text-primary)',
+                          fontWeight: seg.type === 'heading' ? 600 : 400,
+                        }}
+                      >
+                        {seg.text}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => triggerExplainParagraph(seg.text, seg.page, true)}
+                      className="px-2.5 py-1 text-xs font-medium btn-secondary shrink-0"
+                      aria-label={`Explain passage ${seg.index + 1} in simple words`}
                     >
-                      {seg.text}
-                    </span>
-                  </button>
+                      Explain
+                    </button>
+                  </div>
                 )
               })}
             </div>
           </section>
+
+          {/* Ask LUMORA Document Assistant */}
+          <AskLumoraPanel
+            documentId={doc.id}
+            documentTitle={doc.title}
+            currentPage={currentPage}
+            activeParagraph={(speech.activeSegment || segments[speech.lastIndex])?.text || null}
+            externalQuestionRequest={assistantRequest}
+            onSpeakAnswer={(answerText) => speech.speakCustomText(answerText)}
+            onStopSpeaking={() => speech.stop()}
+          />
         </div>
       )}
     </WorkspaceLayout>

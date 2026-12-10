@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -8,10 +8,19 @@ import {
   Contrast,
   Headphones,
   Minus,
+  Pause,
+  Play,
   Plus,
+  Sparkles,
+  Square,
   Upload,
+  Volume2,
 } from 'lucide-react'
+import { AskLumoraPanel } from '../components/AskLumoraPanel'
+import { VoiceCommandBar } from '../components/VoiceCommandBar'
 import { useAccessibility } from '../context/AccessibilityContext'
+import { buildSpeechSegments, useSpeechSynthesis } from '../hooks/useSpeechSynthesis'
+import { useVoiceCommands } from '../hooks/useVoiceCommands'
 import { WorkspaceLayout } from '../layouts/WorkspaceLayout'
 import { api } from '../services/api'
 
@@ -26,6 +35,9 @@ export function ReadingStudioPage() {
   const [viewMode, setViewMode] = useState('all') // all | page
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [showVoiceTools, setShowVoiceTools] = useState(false)
+  const [lastVoiceAction, setLastVoiceAction] = useState('')
+  const [assistantRequest, setAssistantRequest] = useState(null)
 
   useEffect(() => {
     let active = true
@@ -58,8 +70,6 @@ export function ReadingStudioPage() {
   useEffect(() => {
     if (!id) return
     let active = true
-    setLoading(true)
-    setError('')
     api
       .getDocument(id)
       .then((data) => {
@@ -82,6 +92,14 @@ export function ReadingStudioPage() {
 
   const readyDocs = useMemo(() => documents.filter((d) => d.status === 'ready'), [documents])
   const pages = useMemo(() => (Array.isArray(doc?.pages) ? doc.pages : []), [doc])
+  const segments = useMemo(() => buildSpeechSegments(doc), [doc])
+
+  const speech = useSpeechSynthesis({
+    segments,
+    rate: preferences.speechRate || 1.0,
+    volume: preferences.speechVolume ?? 1.0,
+    preferredVoice: preferences.preferredVoice || '',
+  })
 
   const outlineHeadings = useMemo(() => {
     const items = []
@@ -102,31 +120,170 @@ export function ReadingStudioPage() {
     return pages
   }, [pages, viewMode, activePage])
 
-  const jumpToPage = (pageNum) => {
-    const clamped = Math.max(1, Math.min(pageNum, pages.length || 1))
-    setActivePage(clamped)
-    if (viewMode === 'all') {
-      const el = document.getElementById(`reading-page-${clamped}`)
-      if (el) el.scrollIntoView({ behavior: preferences.reducedMotion ? 'auto' : 'smooth', block: 'start' })
+  const jumpToPage = useCallback(
+    (pageNum) => {
+      const clamped = Math.max(1, Math.min(pageNum, pages.length || 1))
+      setActivePage(clamped)
+      if (viewMode === 'all') {
+        const el = document.getElementById(`reading-page-${clamped}`)
+        if (el) el.scrollIntoView({ behavior: preferences.reducedMotion ? 'auto' : 'smooth', block: 'start' })
+      }
+      announce(`Viewing page ${clamped} of ${pages.length || 1}.`)
+      return clamped
+    },
+    [announce, pages.length, preferences.reducedMotion, viewMode],
+  )
+
+  const handleToggleReadAloud = useCallback(() => {
+    if (speech.status === 'playing') {
+      speech.pause()
+      announce('Paused reading aloud.')
+      setLastVoiceAction('Paused reading')
+    } else if (speech.status === 'paused') {
+      speech.resume()
+      announce('Resumed reading aloud.')
+      setLastVoiceAction('Resumed reading')
+    } else {
+      speech.playPage(activePage)
+      announce(`Reading page ${activePage} aloud.`)
+      setLastVoiceAction(`Reading Page ${activePage}`)
     }
-    announce(`Viewing page ${clamped} of ${pages.length || 1}.`)
+  }, [activePage, announce, speech])
+
+  const speakBlock = (pageNumber, blockIndex) => {
+    const segIdx = segments.findIndex((s) => s.page === pageNumber && s.blockIndex === blockIndex)
+    if (segIdx >= 0) {
+      speech.play(segIdx)
+      announce(`Reading passage on page ${pageNumber}.`)
+    }
   }
+
+  const explainBlock = (pageNumber, text) => {
+    speech.stop()
+    setShowVoiceTools(true)
+    setAssistantRequest({
+      id: Date.now(),
+      question: 'Explain this paragraph in simple words.',
+      pageNumber,
+      paragraphText: text,
+      autoSpeak: true,
+    })
+  }
+
+  const handleVoiceCommand = useCallback(
+    (cmd) => {
+      if (!cmd) return
+      switch (cmd.type) {
+        case 'play':
+          speech.playPage(activePage)
+          setLastVoiceAction(`Reading Page ${activePage}`)
+          break
+        case 'pause':
+          speech.pause()
+          setLastVoiceAction('Paused reading')
+          break
+        case 'resume':
+          if (speech.status === 'paused') speech.resume()
+          else speech.play(speech.lastIndex || 0)
+          setLastVoiceAction('Continued reading')
+          break
+        case 'stop':
+          speech.stop()
+          setLastVoiceAction('Stopped reading')
+          break
+        case 'repeat':
+          speech.repeatCurrent()
+          setLastVoiceAction('Repeated current passage')
+          break
+        case 'next_page': {
+          const next = jumpToPage(activePage + 1)
+          speech.playPage(next)
+          setLastVoiceAction(`Moved to Page ${next}`)
+          break
+        }
+        case 'prev_page': {
+          const prev = jumpToPage(activePage - 1)
+          speech.playPage(prev)
+          setLastVoiceAction(`Moved to Page ${prev}`)
+          break
+        }
+        case 'slower': {
+          const rate = speech.changeRate(speech.speechRate - 0.2)
+          updatePreference('speechRate', rate)
+          setLastVoiceAction(`Speed ${rate.toFixed(2)}×`)
+          break
+        }
+        case 'faster': {
+          const rate = speech.changeRate(speech.speechRate + 0.2)
+          updatePreference('speechRate', rate)
+          setLastVoiceAction(`Speed ${rate.toFixed(2)}×`)
+          break
+        }
+        case 'explain_paragraph': {
+          const seg = speech.activeSegment || segments.find((s) => s.page === activePage) || segments[0]
+          if (seg) explainBlock(seg.page, seg.text)
+          setLastVoiceAction('Explaining paragraph')
+          break
+        }
+        case 'ask':
+          if (doc?.id) {
+            setShowVoiceTools(true)
+            setAssistantRequest({
+              id: Date.now(),
+              question: cmd.question,
+              pageNumber: activePage,
+              autoSpeak: true,
+            })
+            setLastVoiceAction(`Asked LUMORA: "${cmd.question}"`)
+          }
+          break
+        default:
+          break
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activePage, doc?.id, jumpToPage, segments, speech, updatePreference],
+  )
+
+  const voice = useVoiceCommands({
+    onCommand: handleVoiceCommand,
+    ttsActive: speech.status === 'playing',
+  })
+
+  useEffect(() => {
+    const onExternalAction = (event) => {
+      handleVoiceCommand(event.detail)
+    }
+    window.addEventListener('lumora:voice-action', onExternalAction)
+    return () => window.removeEventListener('lumora:voice-action', onExternalAction)
+  }, [handleVoiceCommand])
 
   useEffect(() => {
     if (!pages.length) return
     const handleKeyDown = (e) => {
       if (!e.altKey) return
+      const key = e.key.toLowerCase()
       if (e.key === 'ArrowRight') {
         e.preventDefault()
         jumpToPage(activePage + 1)
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault()
         jumpToPage(activePage - 1)
+      } else if (key === 'p') {
+        e.preventDefault()
+        handleToggleReadAloud()
+      } else if (key === 's') {
+        e.preventDefault()
+        speech.stop()
+      } else if (key === 'm') {
+        e.preventDefault()
+        setShowVoiceTools(true)
+        voice.toggleListening()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  })
+  }, [activePage, handleToggleReadAloud, jumpToPage, pages.length, speech, voice])
 
   return (
     <WorkspaceLayout
@@ -138,13 +295,52 @@ export function ReadingStudioPage() {
       }
       actions={
         doc && doc.status === 'ready' ? (
-          <Link
-            to={`/audio/${doc.id}`}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium no-underline btn-primary"
-          >
-            <Headphones className="w-4 h-4" aria-hidden="true" />
-            <span>Listen in Audio Studio</span>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleReadAloud}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium btn-secondary"
+            >
+              {speech.status === 'playing' ? (
+                <>
+                  <Pause className="w-4 h-4" aria-hidden="true" />
+                  <span>Pause Voice</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-4 h-4" aria-hidden="true" />
+                  <span>Read Aloud</span>
+                </>
+              )}
+            </button>
+            {speech.status !== 'idle' && (
+              <button
+                type="button"
+                onClick={() => speech.stop()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium btn-secondary"
+                aria-label="Stop reading aloud"
+              >
+                <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Stop</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowVoiceTools((v) => !v)}
+              aria-expanded={showVoiceTools}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium btn-secondary"
+            >
+              <Sparkles className="w-4 h-4" aria-hidden="true" />
+              <span>Voice & Ask LUMORA</span>
+            </button>
+            <Link
+              to={`/audio/${doc.id}`}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium no-underline btn-primary"
+            >
+              <Headphones className="w-4 h-4" aria-hidden="true" />
+              <span>Full Voice Reader</span>
+            </Link>
+          </div>
         ) : null
       }
     >
@@ -159,9 +355,10 @@ export function ReadingStudioPage() {
               id="reading-doc-select"
               value={doc?.id || ''}
               onChange={(e) => {
+                speech.stop()
                 if (e.target.value) navigate(`/read/${e.target.value}`)
               }}
-              className="flex-1 max-w-md px-3 py-1.5 text-sm rounded border"
+              className="flex-1 max-w-md px-3 py-1.5 text-sm rounded-full border"
               style={{
                 borderColor: 'var(--border-default)',
                 backgroundColor: 'var(--bg-page)',
@@ -181,7 +378,7 @@ export function ReadingStudioPage() {
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Font size */}
-            <div className="inline-flex items-center rounded border" style={{ borderColor: 'var(--border-default)' }}>
+            <div className="inline-flex items-center rounded-full border" style={{ borderColor: 'var(--border-default)' }}>
               <button
                 type="button"
                 onClick={() =>
@@ -207,7 +404,6 @@ export function ReadingStudioPage() {
               </button>
             </div>
 
-            {/* Line spacing */}
             <label htmlFor="reading-line-height" className="sr-only">
               Line spacing
             </label>
@@ -215,7 +411,7 @@ export function ReadingStudioPage() {
               id="reading-line-height"
               value={preferences.lineHeight}
               onChange={(e) => updatePreference('lineHeight', Number(e.target.value), `Line spacing set to ${e.target.value}.`)}
-              className="px-2.5 py-1.5 text-xs rounded border"
+              className="px-3 py-1.5 text-xs rounded-full border"
               style={{
                 borderColor: 'var(--border-default)',
                 backgroundColor: 'var(--bg-page)',
@@ -228,11 +424,10 @@ export function ReadingStudioPage() {
               <option value={2.0}>Line spacing: 2.0</option>
             </select>
 
-            {/* Font family */}
             <select
               value={preferences.fontFamily}
               onChange={(e) => updatePreference('fontFamily', e.target.value, `Font family changed to ${e.target.value}.`)}
-              className="px-2.5 py-1.5 text-xs rounded border"
+              className="px-3 py-1.5 text-xs rounded-full border"
               style={{
                 borderColor: 'var(--border-default)',
                 backgroundColor: 'var(--bg-page)',
@@ -245,14 +440,13 @@ export function ReadingStudioPage() {
               <option value="mono">Font: Monospace</option>
             </select>
 
-            {/* High contrast quick toggle */}
             <button
               type="button"
               onClick={() =>
                 updatePreference('highContrast', !preferences.highContrast, !preferences.highContrast ? 'High contrast enabled.' : 'High contrast disabled.')
               }
               aria-pressed={preferences.highContrast}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border"
               style={{
                 borderColor: preferences.highContrast ? 'var(--accent)' : 'var(--border-default)',
                 backgroundColor: preferences.highContrast ? 'var(--accent-subtle)' : 'var(--bg-page)',
@@ -299,7 +493,7 @@ export function ReadingStudioPage() {
                 type="button"
                 onClick={() => jumpToPage(activePage - 1)}
                 disabled={activePage <= 1}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border disabled:opacity-40"
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full border disabled:opacity-40"
                 style={{ borderColor: 'var(--border-default)', backgroundColor: 'var(--bg-page)' }}
                 aria-label="Previous page"
               >
@@ -313,7 +507,7 @@ export function ReadingStudioPage() {
                 type="button"
                 onClick={() => jumpToPage(activePage + 1)}
                 disabled={activePage >= pages.length}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border disabled:opacity-40"
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full border disabled:opacity-40"
                 style={{ borderColor: 'var(--border-default)', backgroundColor: 'var(--bg-page)' }}
                 aria-label="Next page"
               >
@@ -322,7 +516,7 @@ export function ReadingStudioPage() {
               </button>
               {preferences.keyboardHints && (
                 <span className="hidden sm:inline ml-2" style={{ color: 'var(--text-secondary)' }}>
-                  Alt+← / Alt+→ to switch pages
+                  Alt+← / Alt+→ pages · Alt+P read aloud
                 </span>
               )}
             </div>
@@ -330,10 +524,25 @@ export function ReadingStudioPage() {
         )}
       </section>
 
+      {showVoiceTools && doc && doc.status === 'ready' && (
+        <div className="space-y-6 mb-6">
+          <VoiceCommandBar voice={voice} lastActionMessage={lastVoiceAction} />
+          <AskLumoraPanel
+            documentId={doc.id}
+            documentTitle={doc.title}
+            currentPage={activePage}
+            activeParagraph={speech.activeSegment?.text || null}
+            externalQuestionRequest={assistantRequest}
+            onSpeakAnswer={(answerText) => speech.speakCustomText(answerText)}
+            onStopSpeaking={() => speech.stop()}
+          />
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
-          className="mb-6 p-4 rounded border text-sm"
+          className="mb-6 p-4 rounded-2xl border text-sm"
           style={{
             backgroundColor: 'var(--status-error-bg)',
             borderColor: 'var(--status-error-border)',
@@ -355,12 +564,11 @@ export function ReadingStudioPage() {
             No extracted PDF selected
           </h2>
           <p className="text-sm mt-1.5 mb-5" style={{ color: 'var(--text-secondary)' }}>
-            Upload a readable PDF document to open it in the Reading Studio.
+            Upload a readable or scanned PDF document to open it in the Reading Studio.
           </p>
           <Link
             to="/upload"
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded no-underline"
-            style={{ backgroundColor: 'var(--accent)', color: '#ffffff' }}
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-medium no-underline btn-primary"
           >
             <Upload className="w-4 h-4" aria-hidden="true" />
             <span>Upload PDF Document</span>
@@ -399,7 +607,7 @@ export function ReadingStudioPage() {
                   type="button"
                   onClick={() => jumpToPage(p.page)}
                   aria-current={activePage === p.page ? 'page' : undefined}
-                  className="px-2.5 py-1 text-xs rounded border tabular-nums"
+                  className="px-2.5 py-1 text-xs rounded-full border tabular-nums"
                   style={{
                     borderColor: activePage === p.page ? 'var(--accent)' : 'var(--border-default)',
                     backgroundColor: activePage === p.page ? 'var(--accent-subtle)' : 'var(--bg-page)',
@@ -425,7 +633,7 @@ export function ReadingStudioPage() {
                     <button
                       type="button"
                       onClick={() => jumpToPage(item.page)}
-                      className="text-left w-full px-2 py-1.5 rounded hover:underline"
+                      className="text-left w-full px-2 py-1.5 rounded-lg hover:underline"
                       style={{ color: 'var(--text-primary)' }}
                     >
                       <span className="font-mono mr-1.5" style={{ color: 'var(--text-secondary)' }}>
@@ -453,10 +661,10 @@ export function ReadingStudioPage() {
                   className="pb-8 border-b last:border-b-0"
                   style={{ borderColor: 'var(--border-default)' }}
                 >
-                  <div className="mb-4 flex items-center justify-between">
+                  <div className="mb-4 flex items-center justify-between gap-2">
                     <span
                       id={`page-heading-${page.page}`}
-                      className="text-xs font-mono uppercase tracking-wider px-2 py-0.5 rounded border"
+                      className="text-xs font-mono uppercase tracking-wider px-2.5 py-0.5 rounded-full border"
                       style={{
                         borderColor: 'var(--border-default)',
                         backgroundColor: 'var(--bg-subtle)',
@@ -465,28 +673,78 @@ export function ReadingStudioPage() {
                     >
                       Page {page.page}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => speech.playPage(page.page)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium btn-secondary"
+                      aria-label={`Read page ${page.page} aloud`}
+                    >
+                      <Play className="w-3 h-3" aria-hidden="true" />
+                      <span>Listen to page</span>
+                    </button>
                   </div>
 
-                  <div className="space-y-4">
-                    {(page.blocks || []).map((blk, idx) =>
-                      blk.type === 'heading' ? (
-                        <h2
+                  <div className="space-y-5">
+                    {(page.blocks || []).map((blk, idx) => {
+                      const isSpokenBlock =
+                        speech.activeSegment &&
+                        speech.activeSegment.page === page.page &&
+                        speech.activeSegment.blockIndex === idx
+
+                      return (
+                        <div
                           key={idx}
-                          className="font-semibold pt-2"
+                          className="group rounded-xl p-2 -mx-2 transition-colors"
                           style={{
-                            color: 'var(--text-heading)',
-                            fontSize: '1.25em',
-                            lineHeight: 1.35,
+                            backgroundColor: isSpokenBlock ? 'var(--accent-subtle)' : 'transparent',
                           }}
                         >
-                          {blk.text}
-                        </h2>
-                      ) : (
-                        <p key={idx} style={{ color: 'var(--text-primary)' }}>
-                          {blk.text}
-                        </p>
-                      ),
-                    )}
+                          {blk.type === 'heading' ? (
+                            <h2
+                              className="font-semibold pt-1"
+                              style={{
+                                color: 'var(--text-heading)',
+                                fontSize: '1.25em',
+                                lineHeight: 1.35,
+                              }}
+                            >
+                              {blk.text}
+                            </h2>
+                          ) : (
+                            <p style={{ color: 'var(--text-primary)' }}>{blk.text}</p>
+                          )}
+
+                          <div className="mt-1.5 flex items-center gap-2 opacity-85 group-hover:opacity-100">
+                            <button
+                              type="button"
+                              onClick={() => speakBlock(page.page, idx)}
+                              className="text-xs px-2 py-0.5 rounded-full border"
+                              style={{
+                                borderColor: 'var(--border-default)',
+                                backgroundColor: 'var(--bg-elevated)',
+                                color: 'var(--text-secondary)',
+                              }}
+                              aria-label={`Read aloud from this ${blk.type} on page ${page.page}`}
+                            >
+                              Read aloud
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => explainBlock(page.page, blk.text)}
+                              className="text-xs px-2 py-0.5 rounded-full border"
+                              style={{
+                                borderColor: 'var(--border-default)',
+                                backgroundColor: 'var(--bg-elevated)',
+                                color: 'var(--text-secondary)',
+                              }}
+                              aria-label={`Explain this ${blk.type} in simple words`}
+                            >
+                              Explain
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
                   </div>
                 </section>
               ))}

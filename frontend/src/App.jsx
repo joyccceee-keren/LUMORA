@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AccessibilityProvider } from './context/AccessibilityContext'
 import { AboutPage } from './pages/AboutPage'
 import { AccessibilitySettingsPage } from './pages/AccessibilitySettingsPage'
+import { AskLumoraPage } from './pages/AskLumoraPage'
 import { AudioStudioPage } from './pages/AudioStudioPage'
 import { CaptionsStudioPage } from './pages/CaptionsStudioPage'
 import { LandingPage } from './pages/LandingPage'
@@ -24,6 +25,8 @@ export default function App() {
           <Route path="/read/:id" element={<ReadingStudioPage />} />
           <Route path="/audio" element={<AudioStudioPage />} />
           <Route path="/audio/:id" element={<AudioStudioPage />} />
+          <Route path="/ask" element={<AskLumoraPage />} />
+          <Route path="/ask/:id" element={<AskLumoraPage />} />
           <Route path="/captions" element={<CaptionsStudioPage />} />
           <Route path="/captions/:id" element={<CaptionsStudioPage />} />
           <Route path="/settings" element={<AccessibilitySettingsPage />} />

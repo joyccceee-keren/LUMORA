@@ -291,7 +291,7 @@ export function AccessibilitySettingsPage() {
             <div className="pt-3 border-t" style={{ borderColor: 'var(--border-default)' }}>
               <div className="flex justify-between text-sm mb-1.5">
                 <label htmlFor="pref-speech-rate" className="font-medium" style={{ color: 'var(--text-heading)' }}>
-                  Default Audio Studio Speed
+                  Default Voice Reader Speed
                 </label>
                 <span className="tabular-nums font-medium" style={{ color: 'var(--text-secondary)' }}>
                   {preferences.speechRate.toFixed(2)}×
@@ -305,6 +305,27 @@ export function AccessibilitySettingsPage() {
                 step="0.05"
                 value={preferences.speechRate}
                 onChange={(e) => updatePreference('speechRate', Number(e.target.value))}
+                className="w-full"
+              />
+            </div>
+
+            <div className="pt-3 border-t" style={{ borderColor: 'var(--border-default)' }}>
+              <div className="flex justify-between text-sm mb-1.5">
+                <label htmlFor="pref-speech-volume" className="font-medium" style={{ color: 'var(--text-heading)' }}>
+                  Default Voice Reader Volume
+                </label>
+                <span className="tabular-nums font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  {Math.round((preferences.speechVolume ?? 1.0) * 100)}%
+                </span>
+              </div>
+              <input
+                id="pref-speech-volume"
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={preferences.speechVolume ?? 1.0}
+                onChange={(e) => updatePreference('speechVolume', Number(e.target.value))}
                 className="w-full"
               />
             </div>

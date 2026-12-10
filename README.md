@@ -7,6 +7,14 @@ LUMORA is an accessibility-focused educational content platform designed to make
 - **Frontend (`frontend/`)**: React + Vite + Tailwind CSS + React Router + Web SpeechSynthesis API + Web Speech API live microphone captioning.
 - **Backend (`backend/`)**: Python + FastAPI + PyMuPDF (`fitz`) + SQLite (`backend/database/lumora.db`).
 
+## Key Capabilities
+
+- **PDF Extraction & Automatic OCR**: Extracts headings, paragraphs, and pages via PyMuPDF, and automatically runs local OCR (`rapidocr-onnxruntime`) on scanned image-only PDF pages.
+- **AI Voice PDF Reader**: Listen to extracted PDFs in the Voice Reader (`/audio`) or Reading Studio (`/read`) with Play/Pause/Resume/Stop, Repeat, speed (`0.5x`–`2.0x`), volume, natural voice selection, live passage highlighting, and optional Cloud AI Neural TTS (`OPENAI_API_KEY`).
+- **Voice Commands & Keyboard Parity**: Opt-in browser `SpeechRecognition` commands (`"Read this PDF"`, `"Read the next page"`, `"Go to the previous page"`, `"Pause reading"`, `"Continue reading"`, `"Repeat that"`, `"Read more slowly"`, `"Read faster"`, `"Stop reading"`, `"Explain this paragraph in simple words"`) with explicit microphone indicators and keyboard shortcuts (`Alt+P`, `Alt+S`, `Alt+R`, `Alt+←/→`, `Alt+-/=`, `Alt+E`, `Alt+M`).
+- **Ask LUMORA**: Document-grounded Q&A, chapter summaries, key points, page revisions, and simple-language explanations (`/ask`) with one-click spoken playback.
+- **Captions & Transcripts**: Audio/video playback with timed captions, `.vtt`/`.srt` import, and `.txt`/`.vtt`/`.srt` transcript downloads.
+
 ## Prerequisites
 
 - Node.js 18+ and npm

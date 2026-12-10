@@ -5,6 +5,9 @@ from typing import Any
 
 import pymupdf
 
+from config import MAX_OCR_PAGES
+from services.ocr_service import get_ocr_status, ocr_pdf_page
+
 
 @dataclass
 class PdfExtractionResult:
@@ -25,7 +28,7 @@ def _clean_text(text: str) -> str:
 
 
 def extract_pdf_content(file_path: Path, fallback_title: str) -> PdfExtractionResult:
-    """Extract structured pages, headings, and paragraphs from a PDF using PyMuPDF."""
+    """Extract structured pages, headings, and paragraphs from a PDF using PyMuPDF + OCR fallback."""
     try:
         doc = pymupdf.open(file_path)
     except Exception as exc:
@@ -111,6 +114,7 @@ def extract_pdf_content(file_path: Path, fallback_title: str) -> PdfExtractionRe
 
         structured_pages: list[dict[str, Any]] = []
         full_text_chunks: list[str] = []
+        ocr_pages_used = 0
 
         for page_num, blocks in enumerate(raw_pages_blocks, start=1):
             page_items: list[dict[str, str]] = []
@@ -126,6 +130,18 @@ def extract_pdf_content(file_path: Path, fallback_title: str) -> PdfExtractionRe
                 item_type = "heading" if is_heading else "paragraph"
                 page_items.append({"type": item_type, "text": text})
                 page_texts.append(text)
+
+            # Attempt OCR on pages with embedded images and no selectable text (within MAX_OCR_PAGES)
+            page_obj = doc.load_page(page_num - 1)
+            page_has_images = len(page_obj.get_images(full=False)) > 0
+            page_char_total = sum(len(t.strip()) for t in page_texts)
+
+            if page_char_total < 15 and page_has_images and ocr_pages_used < MAX_OCR_PAGES:
+                ocr_blocks = ocr_pdf_page(page_obj)
+                if ocr_blocks:
+                    ocr_pages_used += 1
+                    page_items = ocr_blocks
+                    page_texts = [b["text"] for b in ocr_blocks]
 
             page_joined = "\n\n".join(page_texts)
             if page_joined:
@@ -144,21 +160,24 @@ def extract_pdf_content(file_path: Path, fallback_title: str) -> PdfExtractionRe
         words = extracted_text.split()
         word_count = len(words)
 
-        # Detect scanned / image-only PDFs rather than returning an empty result
+        # Detect scanned / image-only PDFs if neither selectable text nor OCR produced readable text
         if doc.page_count > 0 and (non_ws_chars < 30 or word_count < 6):
+            ocr_info = get_ocr_status()
             reason = (
                 f"Detected {doc.page_count} page(s) and {total_images} embedded image(s), "
                 "but no readable text layer was found."
                 if total_images > 0
                 else f"Detected {doc.page_count} page(s), but almost no selectable text was found."
             )
+            ocr_note = (
+                "Automatic OCR was attempted on image pages without finding readable text."
+                if ocr_info["available"] and total_images > 0
+                else "OCR is required before reading or listening."
+            )
             return PdfExtractionResult(
                 title=title,
                 status="ocr_required",
-                status_message=(
-                    f"OCR is required for this document. {reason} "
-                    "Scanned PDFs store pages as images rather than text; run OCR before reading or listening."
-                ),
+                status_message=f"OCR is required for this document. {reason} {ocr_note}",
                 page_count=doc.page_count,
                 word_count=0,
                 char_count=0,
@@ -166,10 +185,14 @@ def extract_pdf_content(file_path: Path, fallback_title: str) -> PdfExtractionRe
                 pages=[],
             )
 
+        msg = f"Extracted {word_count:,} words across {doc.page_count} page(s)."
+        if ocr_pages_used > 0:
+            msg = f"Extracted {word_count:,} words across {doc.page_count} page(s) (OCR applied on {ocr_pages_used} scanned page(s))."
+
         return PdfExtractionResult(
             title=title,
             status="ready",
-            status_message=f"Extracted {word_count:,} words across {doc.page_count} page(s).",
+            status_message=msg,
             page_count=doc.page_count,
             word_count=word_count,
             char_count=len(extracted_text),

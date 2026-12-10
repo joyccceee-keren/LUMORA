@@ -6,8 +6,11 @@ import {
   BookOpen,
   Captions,
   FileText,
+  FolderOpen,
   Headphones,
+  Play,
   SlidersHorizontal,
+  Sparkles,
   Upload,
   Video,
 } from 'lucide-react'
@@ -78,20 +81,31 @@ export function OverviewPage() {
     .sort((a, b) => new Date(b.lastAccessedAt || b.createdAt) - new Date(a.lastAccessedAt || a.createdAt))
     .slice(0, 5)
 
-  const readyPdf = documents.find((d) => d.status === 'ready')
+  const readyPdf = documents
+    .filter((d) => d.status === 'ready')
+    .sort((a, b) => new Date(b.lastAccessedAt || b.createdAt) - new Date(a.lastAccessedAt || a.createdAt))[0]
 
   return (
     <WorkspaceLayout
       title="Overview"
-      subtitle="Welcome back. Open a learning studio, review recent materials, or personalize your reading surface."
+      subtitle="Upload learning PDFs, continue listening with the AI Voice Reader, or ask LUMORA questions about your materials."
       actions={
         <>
+          {readyPdf && (
+            <Link
+              to={`/audio/${readyPdf.id}`}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium no-underline btn-primary"
+            >
+              <Play className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Continue listening</span>
+            </Link>
+          )}
           <Link
             to="/upload"
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium no-underline btn-primary"
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium no-underline ${readyPdf ? 'btn-secondary' : 'btn-primary'}`}
           >
             <Upload className="w-4 h-4" aria-hidden="true" />
-            <span>Upload material</span>
+            <span>Upload PDF</span>
           </Link>
           <Link
             to="/settings"
@@ -139,13 +153,43 @@ export function OverviewPage() {
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="surface-subtle p-5 mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold" style={{ color: 'var(--text-heading)' }}>
+              Hands-Free Voice & Keyboard Navigation
+            </p>
+            <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              Press <kbd className="font-mono px-1.5 py-0.5 rounded border" style={{ borderColor: 'var(--border-default)', backgroundColor: 'var(--bg-elevated)' }}>Alt + L</kbd> anywhere to speak directly with LUMORA (say “Hey LUMORA” to navigate pages, read your latest PDF, or ask questions aloud). Screen-reader landmarks and full keyboard shortcuts are active throughout.
+            </p>
+          </div>
+          <Link
+            to={readyPdf ? `/audio/${readyPdf.id}` : '/audio'}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium no-underline btn-secondary shrink-0"
+          >
+            <Headphones className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Open Voice Reader</span>
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {[
             {
               to: '/upload',
               icon: Upload,
-              title: 'Upload Material',
-              desc: 'PDF handouts, lecture audio, or video files',
+              title: 'Upload PDF & Media',
+              desc: 'Text extraction, scanned PDF OCR, and media captions',
+            },
+            {
+              to: readyPdf ? `/audio/${readyPdf.id}` : '/audio',
+              icon: Headphones,
+              title: readyPdf ? 'Continue Listening' : 'Voice Assistant & Reader',
+              desc: readyPdf ? `Resume "${readyPdf.title}" with voice controls` : 'Listen to PDFs with natural voice commands',
+            },
+            {
+              to: readyPdf ? `/ask/${readyPdf.id}` : '/ask',
+              icon: Sparkles,
+              title: 'Ask LUMORA',
+              desc: 'Summaries, key points, and simple explanations from your PDF',
             },
             {
               to: '/read',
@@ -154,15 +198,15 @@ export function OverviewPage() {
               desc: 'Scalable type, spacing, and contrast themes',
             },
             {
-              to: '/audio',
-              icon: Headphones,
-              title: 'Audio Studio',
-              desc: 'Spoken playback with live passage highlight',
+              to: '/library',
+              icon: FolderOpen,
+              title: 'My Learning Materials',
+              desc: 'Browse, search, and manage uploaded PDFs and media',
             },
             {
               to: '/captions',
               icon: Captions,
-              title: 'Captions Studio',
+              title: 'Captions & Transcripts',
               desc: 'Timed captions and downloadable transcripts',
             },
           ].map((card) => {
@@ -285,13 +329,18 @@ export function OverviewPage() {
             </h2>
             <div className="surface-card p-6 space-y-3.5 text-sm">
               <div className="flex items-center justify-between">
-                <span style={{ color: 'var(--text-primary)' }}>Document Extractor (PyMuPDF)</span>
+                <span style={{ color: 'var(--text-primary)' }}>Document Extractor (PyMuPDF + OCR)</span>
                 <StatusBadge status={health ? 'ready' : 'error'} />
               </div>
 
               <div className="flex items-center justify-between">
                 <span style={{ color: 'var(--text-primary)' }}>Browser Text-to-Speech</span>
                 <StatusBadge status={typeof window !== 'undefined' && 'speechSynthesis' in window ? 'ready' : 'error'} />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span style={{ color: 'var(--text-primary)' }}>Ask LUMORA Assistant</span>
+                <StatusBadge status={health ? 'ready' : 'error'} />
               </div>
 
               <div className="flex items-center justify-between">

@@ -22,6 +22,7 @@ class PreferencesPayload(BaseModel):
     keyboardHints: bool = True
     screenReaderVerbosity: str = "balanced"
     speechRate: float = 1.0
+    speechVolume: float = 1.0
     preferredVoice: str = ""
 
 

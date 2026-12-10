@@ -19,6 +19,7 @@ DEFAULT_PREFERENCES = {
     "keyboardHints": True,
     "screenReaderVerbosity": "balanced",
     "speechRate": 1.0,
+    "speechVolume": 1.0,
     "preferredVoice": "",
 }
 

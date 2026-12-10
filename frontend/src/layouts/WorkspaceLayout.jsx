@@ -9,12 +9,15 @@ import {
   Info,
   LayoutDashboard,
   Menu,
+  Mic,
   SlidersHorizontal,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react'
 import { LumoraLogo } from '../components/LumoraLogo'
 import { QuickAccessibilityBar } from '../components/QuickAccessibilityBar'
+import { VoiceAssistantDock } from '../components/VoiceAssistantDock'
 
 const NAV_GROUPS = [
   {
@@ -29,7 +32,8 @@ const NAV_GROUPS = [
     heading: 'Studios',
     items: [
       { to: '/read', label: 'Reading Studio', icon: BookOpen },
-      { to: '/audio', label: 'Audio Studio', icon: Headphones },
+      { to: '/audio', label: 'Voice Reader', icon: Headphones },
+      { to: '/ask', label: 'Ask LUMORA', icon: Sparkles },
       { to: '/captions', label: 'Captions & Transcripts', icon: Captions },
     ],
   },
@@ -41,6 +45,7 @@ const NAV_GROUPS = [
 
 export function WorkspaceLayout({ title, subtitle, actions, children }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [voiceDockOpen, setVoiceDockOpen] = useState(false)
 
   const navContent = (
     <nav aria-label="Workspace navigation" className="flex flex-col h-full justify-between py-6 px-4">
@@ -140,6 +145,17 @@ export function WorkspaceLayout({ title, subtitle, actions, children }) {
         </div>
 
         <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setVoiceDockOpen((v) => !v)}
+            aria-expanded={voiceDockOpen}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium btn-secondary"
+            title="Talk to LUMORA (Alt+L)"
+          >
+            <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden md:inline">Talk to LUMORA</span>
+            <span className="sr-only md:hidden">Talk to LUMORA (Alt+L)</span>
+          </button>
           <QuickAccessibilityBar />
           <Link
             to="/upload"
@@ -200,6 +216,7 @@ export function WorkspaceLayout({ title, subtitle, actions, children }) {
           </div>
         </main>
       </div>
+      <VoiceAssistantDock open={voiceDockOpen} onOpenChange={setVoiceDockOpen} />
     </div>
   )
 }

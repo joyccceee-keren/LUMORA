@@ -3,6 +3,7 @@ from pathlib import Path
 import uuid
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from config import ALLOWED_PDF_EXTENSIONS, DOCUMENTS_UPLOAD_DIR, MAX_PDF_BYTES
 from database.db import get_connection, utc_now_iso
@@ -91,7 +92,7 @@ async def upload_document(
     target_path.write_bytes(content)
 
     fallback_title = title.strip() or derive_title_from_filename(original_name)
-    extraction = extract_pdf_content(target_path, fallback_title=fallback_title)
+    extraction = await run_in_threadpool(extract_pdf_content, target_path, fallback_title)
     final_title = title.strip() if title.strip() else extraction.title
     now = utc_now_iso()
 
